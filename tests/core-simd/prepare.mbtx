@@ -15,7 +15,7 @@ async fn main {
   @process.run("mkdir", [dir], accepted_exit_code=c => c == 0) |> ignore
   @fs.write_text(
     dir + "/moon.mod",
-    "name = \"openlepus/core_repro\"\nversion = \"0.1.0\"\npreferred_target = \"llvm\"\nsupported_targets = \"llvm\"\n",
+    "name = \"openlepus/core_repro\"\nversion = \"0.1.0\"\npreferred_target = \"llvm\"\nsupported_targets = [\"llvm\", \"wasm\", \"wasm-gc\", \"js\"]\n",
   )
   let object_only = @env.get_env_var("CRYPT_EMIT_OBJECT") == Some("1")
   let package_text =
@@ -28,6 +28,8 @@ async fn main {
     #|  "openlepus/core_repro/bswap",
     #|  "openlepus/core_repro/both",
     #|  "openlepus/core_repro/scalar",
+    #|  "openlepus/core_repro/patched",
+    #|  "openlepus/core_repro/shuffle_fixed",
     #|  "openlepus/core_repro/shuffle",
     #|}
     #|pkgtype(kind: "executable")
@@ -63,6 +65,39 @@ async fn main {
     dir + "/shuffle/moon.pkg",
     @fs.read_text("repro/shuffle/moon.pkg"),
   )
+  @process.run("cp", ["-R", sdk + "/lib/core/simd", dir + "/simd"], accepted_exit_code=c => {
+    c == 0
+  })
+  |> ignore
+  @fs.write_text(
+    dir + "/simd/moon.pkg",
+    "\nwarnings = \"-alert_experimental\"\n",
+    append=true,
+  )
+  @process.run(
+    "git",
+    [
+      "apply",
+      "--unsafe-paths",
+      "--directory=" + dir,
+      "patches/core-i8x16-shuffle.patch",
+    ],
+    accepted_exit_code=c => c == 0,
+  )
+  |> ignore
+  @fs.mkdir(dir + "/shuffle_fixed")
+  @fs.write_text(
+    dir + "/shuffle_fixed/align.mbt",
+    @fs.read_text("repro/shuffle/align.mbt"),
+  )
+  @fs.write_text(
+    dir + "/shuffle_fixed/moon.pkg",
+    @fs.read_text("repro/shuffle/moon.pkg")
+    .split("moonbitlang/core/simd")
+    .map(s => s.to_owned())
+    .to_array()
+    .join("openlepus/core_repro/simd"),
+  )
   let scalar = @fs.read_text(sdk + "/lib/core/crypto/sha512/sha512.mbt")
   let simd = @fs.read_text(sdk + "/lib/core/crypto/sha512/sha512_simd.mbt")
   let old_align =
@@ -96,10 +131,12 @@ async fn main {
   guard simd.contains(old_align) && simd.contains(old_bswap) else {
     fail("Pinned Core helpers changed")
   }
-  for name in ["copy", "align", "bswap", "both", "scalar"] {
+  for name in ["copy", "align", "bswap", "both", "scalar", "patched"] {
     @fs.mkdir(dir + "/" + name)
     let package_text = if name == "scalar" {
       ""
+    } else if name == "patched" {
+      "import { \"openlepus/core_repro/simd\" }\nwarnings = \"-alert_experimental\"\noptions(\"allow-experimental-packages\": [\"openlepus/core_repro/simd\"])\n"
     } else {
       "import { \"moonbitlang/core/simd\" }\nwarnings = \"-alert_experimental\"\noptions(\"allow-experimental-packages\": [\"moonbitlang/core/simd\"])\n"
     }

@@ -1,0 +1,111 @@
+diff --git a/simd/shuffle_fallback_test.mbt b/simd/shuffle_fallback_test.mbt
+new file mode 100644
+index 0000000..0df84d9
+--- /dev/null
++++ b/simd/shuffle_fallback_test.mbt
+@@ -0,0 +1,56 @@
++// Copyright 2026 International Digital Economy Academy
++// SPDX-License-Identifier: Apache-2.0
++
++///|
++test "shuffle preserves every source byte in every output lane" {
++  for base in [0, 64, 128, 224] {
++    let input = FixedArray::makei(32, i => (base + i).to_byte())
++    let a = @simd.v128_load(input, 0)
++    let b = @simd.v128_load(input, 16)
++    for start in 0..<32 {
++      let indices = FixedArray::makei(16, i => (start + i) % 32)
++      let value = @simd.i8x16_shuffle(
++        a,
++        b,
++        indices[0],
++        indices[1],
++        indices[2],
++        indices[3],
++        indices[4],
++        indices[5],
++        indices[6],
++        indices[7],
++        indices[8],
++        indices[9],
++        indices[10],
++        indices[11],
++        indices[12],
++        indices[13],
++        indices[14],
++        indices[15],
++      )
++      for lane in 0..<16 {
++        let word = @simd.i64x2_extract_lane(value, lane / 8)
++        let actual = (word >> (lane % 8 * 8)).to_byte()
++        assert_eq(actual, input[indices[lane]])
++      }
++    }
++  }
++}
++
++///|
++test "constant shuffle keeps SHA-512 alignment and endian selections" {
++  let input = FixedArray::makei(32, i => i.to_byte())
++  let a = @simd.v128_load(input, 0)
++  let b = @simd.v128_load(input, 16)
++  let aligned = @simd.i8x16_shuffle(
++    a, b, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
++  )
++  assert_eq(@simd.i64x2_extract_lane(aligned, 0), 0x0f0e0d0c0b0a0908UL)
++  assert_eq(@simd.i64x2_extract_lane(aligned, 1), 0x1716151413121110UL)
++  let swapped = @simd.i8x16_shuffle(
++    a, a, 7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12, 11, 10, 9, 8,
++  )
++  assert_eq(@simd.i64x2_extract_lane(swapped, 0), 0x0001020304050607UL)
++  assert_eq(@simd.i64x2_extract_lane(swapped, 1), 0x08090a0b0c0d0e0fUL)
++}
+diff --git a/simd/simd_memory.mbt b/simd/simd_memory.mbt
+index 47d26fd..ab9ac1a 100644
+--- a/simd/simd_memory.mbt
++++ b/simd/simd_memory.mbt
+@@ -144,26 +144,24 @@ pub fn i8x16_shuffle(
+   i14 : Int32,
+   i15 : Int32,
+ ) -> V128 {
+-  pack_u8x16_by(fn(i) {
+-    match i {
+-      0 => shuffle_lane(value, other, i0)
+-      1 => shuffle_lane(value, other, i1)
+-      2 => shuffle_lane(value, other, i2)
+-      3 => shuffle_lane(value, other, i3)
+-      4 => shuffle_lane(value, other, i4)
+-      5 => shuffle_lane(value, other, i5)
+-      6 => shuffle_lane(value, other, i6)
+-      7 => shuffle_lane(value, other, i7)
+-      8 => shuffle_lane(value, other, i8)
+-      9 => shuffle_lane(value, other, i9)
+-      10 => shuffle_lane(value, other, i10)
+-      11 => shuffle_lane(value, other, i11)
+-      12 => shuffle_lane(value, other, i12)
+-      13 => shuffle_lane(value, other, i13)
+-      14 => shuffle_lane(value, other, i14)
+-      _ => shuffle_lane(value, other, i15)
+-    }
+-  })
++  // Keep the fallback closure-free on backends without this intrinsic.
++  let lo = shuffle_lane(value, other, i0).to_uint64() |
++    (shuffle_lane(value, other, i1).to_uint64() << 8) |
++    (shuffle_lane(value, other, i2).to_uint64() << 16) |
++    (shuffle_lane(value, other, i3).to_uint64() << 24) |
++    (shuffle_lane(value, other, i4).to_uint64() << 32) |
++    (shuffle_lane(value, other, i5).to_uint64() << 40) |
++    (shuffle_lane(value, other, i6).to_uint64() << 48) |
++    (shuffle_lane(value, other, i7).to_uint64() << 56)
++  let hi = shuffle_lane(value, other, i8).to_uint64() |
++    (shuffle_lane(value, other, i9).to_uint64() << 8) |
++    (shuffle_lane(value, other, i10).to_uint64() << 16) |
++    (shuffle_lane(value, other, i11).to_uint64() << 24) |
++    (shuffle_lane(value, other, i12).to_uint64() << 32) |
++    (shuffle_lane(value, other, i13).to_uint64() << 40) |
++    (shuffle_lane(value, other, i14).to_uint64() << 48) |
++    (shuffle_lane(value, other, i15).to_uint64() << 56)
++  make(lo, hi)
+ }
+ 
+ ///|
