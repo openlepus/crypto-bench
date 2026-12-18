@@ -1,0 +1,104 @@
+----
+import {
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/env",
+}
+----
+
+///|
+async fn run(program : String, args : Array[String]) -> Unit {
+  @process.run(program, args, accepted_exit_code=c => c == 0) |> ignore
+}
+
+///|
+async fn main {
+  let root = @env.args()[1]
+  let sdk = @env.get_env_var("MOON_HOME").unwrap()
+  let objects : Array[String] = []
+  for name in ["runtime", "env", "backtrace", "utf"] {
+    let output = root + "/" + name + ".o"
+    run("clang", [
+      "-O2",
+      "-I",
+      sdk + "/include",
+      "-c",
+      sdk + "/lib/runtime/" + name + ".c",
+      "-o",
+      output,
+    ])
+    objects.push(output)
+  }
+  let arch = @process.run("uname", ["-m"], stdout=Collect, accepted_exit_code=c => {
+      c == 0
+    })
+    .stdout_text()
+    .trim()
+    .to_owned()
+  let backends = ["llvm", "native"]
+  if arch == "x86_64" {
+    backends.push("native-ssse3")
+  }
+  @fs.mkdir(root + "/results", allow_existing=true)
+  for backend in backends {
+    let dir = root + "/" + backend
+    @fs.mkdir(dir)
+    if backend == "llvm" {
+      run("llvm-objcopy", [
+        "--redefine-sym",
+        "main=crypt_init",
+        root + "/core_repro.o",
+        dir + "/main.o",
+      ])
+    } else {
+      let isa_flags = if backend == "native-ssse3" { ["-mssse3"] } else { [] }
+      @fs.write_text(
+        root + "/results/" + backend + "-flags.txt",
+        ("clang -O2 " + isa_flags.join(" ")).trim().to_owned() + "\n",
+      )
+      run(
+        "clang",
+        [
+          "-O2",
+          ..isa_flags,
+          "-I",
+          sdk + "/include",
+          "-c",
+          root + "/core_repro.c",
+          "-o",
+          dir + "/main.o",
+        ],
+      )
+    }
+    for count in [false, true] {
+      let flags = if count {
+        ["-DCOUNT_ALLOCATIONS", "-Wl,--wrap=malloc"]
+      } else {
+        []
+      }
+      let entry_flags = if backend != "llvm" { ["-DMATRIX_C"] } else { [] }
+      let suffix = if count { "/bench-count" } else { "/bench" }
+      run(
+        "clang",
+        [
+          "-O2",
+          "-no-pie",
+          "-fuse-ld=lld",
+          "tests/backend-matrix/probe.c",
+          "tests/backend-matrix/entry.c",
+          dir + "/main.o",
+          ..objects,
+          sdk + "/lib/libmoonbitrun.o",
+          sdk + "/lib/libbacktrace.a",
+          "-lm",
+          "-lpthread",
+          "-ldl",
+          ..flags,
+          ..entry_flags,
+          "-o",
+          dir + suffix,
+        ],
+      )
+    }
+  }
+}
