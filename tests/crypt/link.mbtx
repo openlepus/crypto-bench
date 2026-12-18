@@ -1,0 +1,79 @@
+----
+import {
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/env",
+}
+----
+
+///|
+async fn command(program : String, args : Array[String]) -> Unit {
+  @process.run(program, args, accepted_exit_code=c => c == 0) |> ignore
+}
+
+///|
+async fn main {
+  let root = @env.args()[1]
+  let sdk = @env.get_env_var("MOON_HOME").unwrap()
+  command("llvm-objcopy", [
+    "--redefine-sym",
+    "main=crypt_init",
+    root + "/cryptbench.o",
+    root + "/crypt-main.o",
+  ])
+  let objects : Array[String] = []
+  for name in ["runtime", "env", "backtrace", "utf"] {
+    let output = root + "/" + name + ".o"
+    command("clang", [
+      "-O2",
+      "-I",
+      sdk + "/include",
+      "-c",
+      sdk + "/lib/runtime/" + name + ".c",
+      "-o",
+      output,
+    ])
+    objects.push(output)
+  }
+  command(
+    "clang",
+    [
+      "-O2",
+      "-no-pie",
+      "-fuse-ld=lld",
+      "tests/crypt/clock.c",
+      "tests/crypt/entry.c",
+      root + "/crypt-main.o",
+      ..objects,
+      sdk + "/lib/libmoonbitrun.o",
+      sdk + "/lib/libbacktrace.a",
+      "-lm",
+      "-lpthread",
+      "-ldl",
+      "-o",
+      root + "/bench",
+    ],
+  )
+  command("clang", [
+    "-O2",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "tests/crypt/reference.c",
+    "-lcrypt",
+    "-o",
+    root + "/libxcrypt",
+  ])
+  if @env.get_env_var("CRYPT_SKIP_MUSL") != Some("1") {
+    command("musl-gcc", [
+      "-O2",
+      "-Wall",
+      "-Wextra",
+      "-Werror",
+      "-DBENCH_MUSL",
+      "-static",
+      "tests/crypt/reference.c",
+      "-o",
+      root + "/musl",
+    ])
+  }
+}

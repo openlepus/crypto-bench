@@ -39,9 +39,28 @@ async fn main {
     #|}
     #|pkgtype(kind: "executable")
     #|options("native-stub": [ "clock.c" ])
+  let object_only = @env.get_env_var("CRYPT_EMIT_OBJECT") == Some("1")
+  let package_text = if object_only {
+    package_text.replace(
+      old="pkgtype(kind: \"executable\")",
+      new="pkgtype(kind: \"foreign_library\")",
+    )
+  } else {
+    package_text
+  }
   @fs.write_text(module_dir + "/moon.pkg", package_text)
   for name in ["main.mbt", "crypt.mbt", "stream.mbt", "clock.c"] {
     command("cp", [source + "/" + name, module_dir + "/" + name])
+  }
+  if object_only {
+    let main_source = @fs.read_text(module_dir + "/main.mbt")
+    @fs.write_text(
+      module_dir + "/main.mbt",
+      main_source.replace(
+        old="fn main {",
+        new="#export_name(\"crypt_bench\")\npub fn crypt_bench() -> Unit {",
+      ),
+    )
   }
   let packages = [
     (
@@ -114,6 +133,13 @@ async fn main {
     accepted_exit_code=c => c == 0,
   )
   |> ignore
+  if object_only {
+    command("cp", [
+      root + "/build/llvm/release/build/cryptbench.o",
+      root + "/cryptbench.o",
+    ])
+    return
+  }
   command("cp", [
     root + "/build/llvm/release/build/cryptbench.exe",
     root + "/bench",

@@ -24,6 +24,9 @@ async fn main {
   }
   if subcommand == Some("link-core") {
     args.append(["-llvm-opt", "2"])
+    if @env.get_env_var("CRYPT_LLVM_TARGET") is Some(target) {
+      args.append(["-llvm-target", target])
+    }
   }
   let result = @process.run("moonc", args, accepted_exit_code=_ => true)
   @env.exit(

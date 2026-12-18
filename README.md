@@ -23,7 +23,7 @@ mb-hash's `digest_bytes` helper drops zero bytes. Its timed adapter instead pres
 
 ## Method
 
-The SDK and Core are pinned to `1.0.0-rc2+5c9cb3262-nightly`, with CLI `0.1.20261215`. MoonBit and C measurements use release builds with optimization level 2. Upstream snapshots are downloaded at fixed revisions and verified by SHA-256 before source staging. Sources and generated binaries stay in a temporary directory.
+The SDK and Core are pinned to `1.0.0-rc2+5c9cb3262-nightly`, with CLI `0.1.20261215`. MoonBit and C measurements use release builds with optimization level 2. The pinned ARM64 SDK does not enable LLVM code generation, so an x86-64 job cross-compiles the ARM64 object. The ARM64 job links it with the matching SDK runtime and runs the result directly. Upstream snapshots are downloaded at fixed revisions and verified by SHA-256 before source staging. Sources and generated binaries stay in a temporary directory.
 
 Each provider starts in a fresh process for each of 16 rounds, with six calculations per process. The first calculation and the five subsequent calculations are summarized separately. Provider order rotates, then reverses. Every timed result must match an existing synthetic OpenSSL-generated password record. Separate preflight checks cover the SHA-512 `abc` digest, binary messages across padding and block boundaries, and a second password vector.
 
@@ -35,11 +35,17 @@ The runner first executes each binary directly, then executes the same binaries 
 
 Use **Actions → ARM64 password hashes** to inspect a run or dispatch a new one after the workflow reaches the default branch. A pull request changing the benchmark also runs it. Each run publishes an environment record, correctness logs, binary checksums, raw CSV and p50/p95 tables in the `arm64-password-hashes` artifact, retained for 14 days.
 
-For a prepared ARM64 Linux host, install the pinned SDK, Clang, libcrypt development headers, musl tools and QEMU user. Set `MOON_HOME` and put its `bin` directory on `PATH`. From the repository root, choose a fresh absolute output directory:
+For manual reproduction, install the pinned x86-64 SDK, set `MOON_HOME` and put its `bin` directory on `PATH`. From the repository root, choose a fresh absolute output directory and emit the ARM64 object:
 
 ```sh
 moon run tools/compiler.mbtx --target llvm -- install /tmp/crypt-moonc
-CRYPT_MOONC=/tmp/crypt-moonc moon run tests/crypt/prepare.mbtx -- /tmp/crypt-bench
+CRYPT_LLVM_TARGET=aarch64-unknown-linux-gnu CRYPT_EMIT_OBJECT=1 CRYPT_MOONC=/tmp/crypt-moonc moon run tests/crypt/prepare.mbtx -- /tmp/crypt-build
+```
+
+Copy `/tmp/crypt-build/cryptbench.o` to `/tmp/crypt-bench/cryptbench.o` on ARM64. On that machine, install the matching ARM64 SDK, Clang/LLD/LLVM tools, libcrypt development headers, musl tools and QEMU user. Set its `MOON_HOME` and `PATH`, then link and measure from this checkout:
+
+```sh
+moon run tests/crypt/link.mbtx -- /tmp/crypt-bench
 moon run tests/crypt/measure.mbtx -- /tmp/crypt-bench native 16
 moon run tests/crypt/measure.mbtx -- /tmp/crypt-bench qemu 16
 ```
