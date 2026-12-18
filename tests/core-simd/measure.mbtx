@@ -20,7 +20,7 @@ async fn main {
   guard rounds > 0 else { fail("Expected positive rounds") }
   let cases = [
     "stock", "copy", "align", "bswap", "both", "scalar", "patched", "shuffle", "lanes",
-    "shuffle_fixed",
+    "shuffle_fixed", "unpatched", "shuffle_copy",
   ]
   let out = root + "/results"
   @fs.mkdir(out, recursive=true, allow_existing=true)
@@ -90,7 +90,8 @@ async fn main {
         }
         let expected = if name == "shuffle" ||
           name == "lanes" ||
-          name == "shuffle_fixed" {
+          name == "shuffle_fixed" ||
+          name == "shuffle_copy" {
           [name]
         } else {
           ["sha48", "sha128", "sha1024", "crypt"]

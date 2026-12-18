@@ -16,7 +16,7 @@ moon test simd --release --target llvm,wasm,wasm-gc,js --deny-warn
 
 Use the pinned x86-64 nightly SDK with LLVM enabled. The compiler's general LLVM experimental warning is expected. This patch was also tested in an upstream Core checkout at the revision above.
 
-For the controlled benchmark, the preparation script copies the SDK's SIMD package into a temporary module and applies this exact patch. `patched` is an unchanged private copy of Core SHA-512 importing that package; `shuffle_fixed` is the unchanged minimal recurrence importing that package. `copy` and `shuffle` retain the stock package, while `both` retains the previous SHA-specific workaround. The installed SDK is never edited. Staging acknowledges only the experimental API alert for the renamed SIMD package and its clients.
+For the controlled benchmark, the preparation script copies the SDK's SIMD package into a temporary module and applies this exact patch. `patched` is an unchanged private copy of Core SHA-512 importing that package; `shuffle_fixed` is the unchanged minimal recurrence importing that package. `unpatched` and `shuffle_copy` use an unchanged private SIMD copy to control for copying and renaming. `copy` and `shuffle` retain the stock package, while `both` retains the previous SHA-specific workaround. The installed SDK is never edited. Staging acknowledges only the experimental API alert for the renamed SIMD package and its clients.
 
 ```sh
 CRYPT_EMIT_OBJECT=1 moon run tests/core-simd/prepare.mbtx -- /tmp/core-shuffle-fix

@@ -29,7 +29,9 @@ async fn main {
     #|  "openlepus/core_repro/both",
     #|  "openlepus/core_repro/scalar",
     #|  "openlepus/core_repro/patched",
+    #|  "openlepus/core_repro/unpatched",
     #|  "openlepus/core_repro/shuffle_fixed",
+    #|  "openlepus/core_repro/shuffle_copy",
     #|  "openlepus/core_repro/shuffle",
     #|}
     #|pkgtype(kind: "executable")
@@ -74,6 +76,10 @@ async fn main {
     "\nwarnings = \"-alert_experimental\"\n",
     append=true,
   )
+  @process.run("cp", ["-R", dir + "/simd", dir + "/simd_copy"], accepted_exit_code=c => {
+    c == 0
+  })
+  |> ignore
   @process.run(
     "git",
     [
@@ -97,6 +103,23 @@ async fn main {
     .map(s => s.to_owned())
     .to_array()
     .join("openlepus/core_repro/simd"),
+  )
+  @fs.mkdir(dir + "/shuffle_copy")
+  @fs.write_text(
+    dir + "/shuffle_copy/align.mbt",
+    @fs.read_text("repro/shuffle/align.mbt"),
+  )
+  @fs.write_text(
+    dir + "/shuffle_copy/moon.pkg",
+    @fs.read_text("repro/shuffle/moon.pkg")
+    .split("moonbitlang/core/simd")
+    .map(s => s.to_owned())
+    .to_array()
+    .join("openlepus/core_repro/simd_copy")
+    .replace(
+      old="\"openlepus/core_repro/simd_copy\",",
+      new="\"openlepus/core_repro/simd_copy\" @simd,",
+    ),
   )
   let scalar = @fs.read_text(sdk + "/lib/core/crypto/sha512/sha512.mbt")
   let simd = @fs.read_text(sdk + "/lib/core/crypto/sha512/sha512_simd.mbt")
@@ -131,12 +154,15 @@ async fn main {
   guard simd.contains(old_align) && simd.contains(old_bswap) else {
     fail("Pinned Core helpers changed")
   }
-  for name in ["copy", "align", "bswap", "both", "scalar", "patched"] {
+  for
+    name in ["copy", "align", "bswap", "both", "scalar", "patched", "unpatched"] {
     @fs.mkdir(dir + "/" + name)
     let package_text = if name == "scalar" {
       ""
     } else if name == "patched" {
       "import { \"openlepus/core_repro/simd\" }\nwarnings = \"-alert_experimental\"\noptions(\"allow-experimental-packages\": [\"openlepus/core_repro/simd\"])\n"
+    } else if name == "unpatched" {
+      "import { \"openlepus/core_repro/simd_copy\" @simd }\nwarnings = \"-alert_experimental\"\noptions(\"allow-experimental-packages\": [\"openlepus/core_repro/simd_copy\"])\n"
     } else {
       "import { \"moonbitlang/core/simd\" }\nwarnings = \"-alert_experimental\"\noptions(\"allow-experimental-packages\": [\"moonbitlang/core/simd\"])\n"
     }
