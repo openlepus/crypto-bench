@@ -1,0 +1,65 @@
+----
+import {
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/env",
+}
+----
+
+///|
+async fn run(program : String, args : Array[String]) -> Unit {
+  @process.run(program, args, accepted_exit_code=c => c == 0) |> ignore
+}
+
+///|
+async fn main {
+  let root = @env.args()[1]
+  let sdk = @env.get_env_var("MOON_HOME").unwrap()
+  run("llvm-objcopy", [
+    "--redefine-sym",
+    "main=crypt_init",
+    root + "/core_repro.o",
+    root + "/main.o",
+  ])
+  let objects : Array[String] = []
+  for name in ["runtime", "env", "backtrace", "utf"] {
+    let output = root + "/" + name + ".o"
+    run("clang", [
+      "-O2",
+      "-I",
+      sdk + "/include",
+      "-c",
+      sdk + "/lib/runtime/" + name + ".c",
+      "-o",
+      output,
+    ])
+    objects.push(output)
+  }
+  for count in [false, true] {
+    let flags = if count {
+      ["-DCOUNT_ALLOCATIONS", "-Wl,--wrap=moonbit_malloc"]
+    } else {
+      []
+    }
+    let output = root + (if count { "/bench-count" } else { "/bench" })
+    run(
+      "clang",
+      [
+        "-O2",
+        "-no-pie",
+        "-fuse-ld=lld",
+        "tests/core-simd/probe.c",
+        "tests/crypt/entry.c",
+        root + "/main.o",
+        ..objects,
+        sdk + "/lib/libmoonbitrun.o",
+        sdk + "/lib/libbacktrace.a",
+        "-lm",
+        "-lpthread",
+        "-ldl",
+        ..flags,
+        "-o",
+        output,
+      ],
+    )
+  }
+}

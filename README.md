@@ -6,6 +6,8 @@ The ARM64 job uses GitHub's `ubuntu-24.04-arm` runner. Its programs execute ARM6
 
 The [18 December 2026 native ARM64 results](results/2026-12-18/README.md) include raw samples and a same-binary QEMU user comparison. The existing mooncrypt usage measured 5.479 ms natively versus 47.079 ms under QEMU user on that runner; the Core scalar experiment measured 2.566 ms natively.
 
+The follow-up [Core SIMD investigation](results/2026-12-18-core-simd/README.md) reduces its slowdown to a [28-line public byte-shuffle reproduction](repro/shuffle/README.md). On native Neoverse-N2, replacing just two shuffle helpers reduced SHA-512-crypt from 27.097 to 2.878 ms and removed 723,816 regular allocations per calculation.
+
 ## What is compared
 
 | Provider | Source |

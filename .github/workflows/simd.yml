@@ -1,0 +1,65 @@
+name: Core SIMD reproduction
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/simd.yml
+      - repro/shuffle/**
+      - tests/core-simd/**
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/setup-moonbit
+      - name: Check the independent reproduction
+        run: |
+          moon -C repro/shuffle test --release --target llvm,wasm --deny-warn
+          moon -C repro/shuffle run cmd/main --release --target wasm -- 1000000 1
+      - name: Cross-compile the causal experiment
+        run: |
+          moon run tools/compiler.mbtx --target llvm -- install "$RUNNER_TEMP/crypt-moonc"
+          CRYPT_LLVM_TARGET=aarch64-unknown-linux-gnu CRYPT_EMIT_OBJECT=1 CRYPT_MOONC="$RUNNER_TEMP/crypt-moonc" moon run tests/core-simd/prepare.mbtx -- "$RUNNER_TEMP/core"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: arm64-core-simd-object
+          path: ${{ runner.temp }}/core/core_repro.o
+          retention-days: 1
+  compare:
+    needs: compile
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Install native tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-18 lld-18 llvm-18
+          echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
+      - uses: ./.github/actions/setup-moonbit
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: arm64-core-simd-object
+          path: ${{ runner.temp }}/core
+      - name: Link normal and allocation-counting executables
+        run: |
+          test "$(uname -m)" = aarch64
+          moon run tests/core-simd/link.mbtx -- "$RUNNER_TEMP/core"
+          mkdir -p "$RUNNER_TEMP/core/results"
+          llvm-objdump -d --no-show-raw-insn "$RUNNER_TEMP/core/bench" > "$RUNNER_TEMP/core/results/arm64.asm"
+          llvm-nm --size-sort -S "$RUNNER_TEMP/core/bench" > "$RUNNER_TEMP/core/results/symbols.txt"
+          lscpu > "$RUNNER_TEMP/core/results/cpu.txt"
+      - name: Measure native ARM64 timings and allocation counts separately
+        run: moon run tests/core-simd/measure.mbtx -- "$RUNNER_TEMP/core" 8
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: core-simd-evidence
+          path: ${{ runner.temp }}/core/results/
+          retention-days: 14
