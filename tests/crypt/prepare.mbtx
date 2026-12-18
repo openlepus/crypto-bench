@@ -1,0 +1,170 @@
+----
+import {
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/env",
+}
+----
+
+///|
+async fn command(program : String, args : Array[String]) -> Unit {
+  @process.run(program, args, accepted_exit_code=c => c == 0) |> ignore
+}
+
+///|
+async fn main {
+  let root = @env.args()[1]
+  let sdk = @env.get_env_var("MOON_HOME").unwrap()
+  let source = "tests/crypt"
+  let module_dir = root + "/module"
+  @fs.mkdir(root, recursive=true, allow_existing=true)
+  command("mkdir", [module_dir])
+  let module_text =
+    #|name = "openlepus/cryptbench"
+    #|version = "0.1.0"
+    #|preferred_target = "llvm"
+    #|supported_targets = "llvm"
+    #|import { "moonbitstack/mooncrypt@0.5.4" }
+  @fs.write_text(module_dir + "/moon.mod", module_text)
+  let package_text =
+    #|import {
+    #|  "moonbitlang/core/buffer",
+    #|  "moonbitlang/core/env",
+    #|  "moonbitlang/core/encoding/hex",
+    #|  "moonbitlang/core/crypto/sha512" @core,
+    #|  "moonbitstack/mooncrypt/hash/sha2",
+    #|  "openlepus/cryptbench/scalar",
+    #|  "openlepus/cryptbench/mbhash",
+    #|  "openlepus/cryptbench/cry",
+    #|}
+    #|pkgtype(kind: "executable")
+    #|options("native-stub": [ "clock.c" ])
+  let object_only = @env.get_env_var("CRYPT_EMIT_OBJECT") == Some("1")
+  let package_text = if object_only {
+    package_text.replace(
+      old="pkgtype(kind: \"executable\")",
+      new="pkgtype(kind: \"foreign_library\")",
+    )
+  } else {
+    package_text
+  }
+  @fs.write_text(module_dir + "/moon.pkg", package_text)
+  for name in ["main.mbt", "crypt.mbt", "stream.mbt", "clock.c"] {
+    command("cp", [source + "/" + name, module_dir + "/" + name])
+  }
+  if object_only {
+    let main_source = @fs.read_text(module_dir + "/main.mbt")
+    @fs.write_text(
+      module_dir + "/main.mbt",
+      main_source.replace(
+        old="fn main {",
+        new="#export_name(\"crypt_bench\")\npub fn crypt_bench() -> Unit {",
+      ),
+    )
+  }
+  let packages = [
+    (
+      "mb-crypto", "moonbit-crypto/mb-crypto", "f3b307470e0945fb94d99f86ba4b5eebf58c311e",
+      "a1d4a4f685fa3f1a6429178971283e7782505feada18df9ef9704bd330f51ffb",
+    ),
+    (
+      "mooncry", "cc06b/mooncry", "1d6b7bf3f835b1875d16ae1fc67f65f1fc561d39", "b77c1f5adc40a2497589c40cd6b3a5277590bb1a742da7d1f46528709184e671",
+    ),
+  ]
+  for (name, repo, revision, digest) in packages {
+    let archive = root + "/" + name + ".tar.gz"
+    let output = root + "/" + name
+    command("curl", [
+      "-fsSL",
+      "--retry",
+      "3",
+      "https://api.github.com/repos/" + repo + "/tarball/" + revision,
+      "-o",
+      archive,
+    ])
+    @fs.write_text(root + "/" + name + ".sha256", "\{digest}  \{archive}\n")
+    command("sha256sum", ["--check", "--status", root + "/" + name + ".sha256"])
+    @fs.mkdir(output, recursive=true)
+    command("tar", ["-xzf", archive, "-C", output, "--strip-components=1"])
+  }
+  command("cp", [
+    "-r",
+    root + "/mb-crypto/mb-hash/src/sha2",
+    module_dir + "/mbhash",
+  ])
+  command("rm", [module_dir + "/mbhash/moon.pkg.json"])
+  @fs.write_text(
+    module_dir + "/mbhash/moon.pkg",
+    "import { \"moonbitlang/core/encoding/utf8\" }\n",
+  )
+  for name in ["lib", "internal"] {
+    let destination = if name == "lib" { "cry" } else { name }
+    command("cp", [
+      "-r",
+      root + "/mooncry/" + name,
+      module_dir + "/" + destination,
+    ])
+  }
+  let cry_package = @fs.read_text(module_dir + "/cry/moon.pkg")
+  @fs.write_text(
+    module_dir + "/cry/moon.pkg",
+    cry_package.replace(
+      old="cc06b/mooncry/internal",
+      new="openlepus/cryptbench/internal",
+    ),
+  )
+  @fs.mkdir(module_dir + "/scalar", recursive=true)
+  let scalar = @fs.read_text(sdk + "/lib/core/crypto/sha512/sha512.mbt")
+  let scalar = scalar
+    .split("#cfg(not(any(target=\"native\", target=\"wasm\")))\n")
+    .map(part => part.to_owned())
+    .to_array()
+    .join("")
+  @fs.write_text(module_dir + "/scalar/sha512.mbt", scalar)
+  @fs.write_text(module_dir + "/scalar/moon.pkg", "")
+  let compiler_env = match @env.get_env_var("CRYPT_MOONC") {
+    Some(path) => Map([("MOONC_OVERRIDE", path)])
+    None => Map([])
+  }
+  @process.run(
+    "moon",
+    ["-C", module_dir, "build", "--release", "--target-dir", root + "/build"],
+    extra_env=compiler_env,
+    accepted_exit_code=c => c == 0,
+  )
+  |> ignore
+  if object_only {
+    command("cp", [
+      root + "/build/llvm/release/build/cryptbench.o",
+      root + "/cryptbench.o",
+    ])
+    return
+  }
+  command("cp", [
+    root + "/build/llvm/release/build/cryptbench.exe",
+    root + "/bench",
+  ])
+  command("clang", [
+    "-O2",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    source + "/reference.c",
+    "-lcrypt",
+    "-o",
+    root + "/libxcrypt",
+  ])
+  if @env.get_env_var("CRYPT_SKIP_MUSL") != Some("1") {
+    command("musl-gcc", [
+      "-O2",
+      "-Wall",
+      "-Wextra",
+      "-Werror",
+      "-DBENCH_MUSL",
+      "-static",
+      source + "/reference.c",
+      "-o",
+      root + "/musl",
+    ])
+  }
+}

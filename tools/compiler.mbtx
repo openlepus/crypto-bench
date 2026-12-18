@@ -1,0 +1,39 @@
+----
+import {
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/env",
+}
+----
+
+///|
+async fn main {
+  let argv = @env.args()
+  if argv is [self, "install", destination] {
+    @process.run("install", ["-m", "700", self, destination], accepted_exit_code=c => {
+      c == 0
+    })
+    |> ignore
+    return
+  }
+  let args = argv[1:].to_owned()
+  let subcommand = match args {
+    ["-rsp-file", file, ..] => @fs.read_lines(file).get(0)
+    [first, ..] => Some(first)
+    _ => None
+  }
+  if subcommand == Some("link-core") {
+    args.append(["-llvm-opt", "2"])
+    if @env.get_env_var("CRYPT_LLVM_TARGET") is Some(target) {
+      args.append(["-llvm-target", target])
+    }
+  }
+  let result = @process.run("moonc", args, accepted_exit_code=_ => true)
+  @env.exit(
+    if result.exit_code < 0 {
+      128 - result.exit_code
+    } else {
+      result.exit_code
+    },
+  )
+}
