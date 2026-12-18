@@ -1,0 +1,26 @@
+ARM64 excerpts from run 50271931007, uninstrumented executable.
+The generic shuffle still allocates a 104-byte closure and releases it.
+Its pack/callback work is inlined into scalar byte operations: no blr remains in this function.
+Addresses apply only to this build.
+
+000000000021fa84 <_M0FPC14simd14i8x16__shuffle>:
+  21fab4:      	mov	w0, #0x68               // =104
+  21faf8:      	bl	0x221514 <moonbit_malloc>
+  21fb44:      	stur	wzr, [x0, #-0x4]
+  21fb48:      	str	x8, [x0]
+  21fb4c:      	stp	w30, w22, [x0, #0x8]
+  21ff4c:      	bfi	x16, x18, #8, #8
+  21ff6c:      	bfi	x16, x17, #16, #8
+  21ff78:      	bfi	x8, x9, #8, #8
+  21ff8c:      	bfi	x8, x10, #16, #8
+  21ffbc:      	bfi	x8, x12, #32, #8
+  21ffd0:      	bfi	x8, x10, #40, #8
+  21ffe0:      	bfi	x8, x11, #48, #8
+  21ffec:      	bl	0x2218a0 <moonbit_decref>
+
+Both substitutions: byte swaps become rev; no allocation or generic shuffle call in this compression function.
+000000000021bb28 <_M0MP39openlepus11core__repro4both5State21compress__fixed__simd>:
+  21bb5c:      	rev	x20, x0
+  21bb60:      	rev	x27, x1
+  21bb70:      	rev	x26, x0
+  21bb74:      	rev	x28, x1
