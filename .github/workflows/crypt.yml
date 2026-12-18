@@ -1,0 +1,56 @@
+name: ARM64 password hashes
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/crypt.yml
+      - tests/crypt/**
+      - tools/compiler.mbtx
+      - .github/actions/setup-moonbit/**
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Install native compilers and user-mode emulation
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-18 lld-18 llvm-18 libcrypt-dev musl-tools qemu-user
+          echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
+      - uses: ./.github/actions/setup-moonbit
+      - name: Prepare the pinned benchmark
+        run: |
+          moon run tools/compiler.mbtx --target llvm -- install "$RUNNER_TEMP/crypt-moonc"
+          CRYPT_MOONC="$RUNNER_TEMP/crypt-moonc" moon run tests/crypt/prepare.mbtx -- "$RUNNER_TEMP/crypt"
+      - name: Record native ARM64 execution environment
+        run: |
+          test "$(uname -m)" = aarch64
+          mkdir -p "$RUNNER_TEMP/crypt/results"
+          {
+            uname -a
+            lscpu
+            cat /proc/cpuinfo
+            moon version --all
+            clang --version
+            qemu-aarch64 --version
+            dpkg-query -W musl musl-tools libcrypt1
+            file "$RUNNER_TEMP/crypt/bench" "$RUNNER_TEMP/crypt/musl" "$RUNNER_TEMP/crypt/libxcrypt"
+            git rev-parse HEAD
+          } > "$RUNNER_TEMP/crypt/results/environment.txt"
+          cat "$RUNNER_TEMP/crypt/results/environment.txt"
+      - name: Measure direct ARM64 execution
+        run: moon run tests/crypt/measure.mbtx -- "$RUNNER_TEMP/crypt" native 16
+      - name: Measure identical binaries under QEMU user
+        run: moon run tests/crypt/measure.mbtx -- "$RUNNER_TEMP/crypt" qemu 16
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: arm64-password-hashes
+          path: ${{ runner.temp }}/crypt/results/
+          retention-days: 14

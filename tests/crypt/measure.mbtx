@@ -1,0 +1,132 @@
+----
+import {
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/env",
+  "moonbitlang/core/string",
+}
+----
+
+///|
+fn quantile(values : Array[Int32], percentile : Int32) -> Double {
+  values.sort()
+  values[(values.length() * percentile + 99) / 100 - 1].to_double() / 1000.0
+}
+
+///|
+async fn execute(root : String, mode : String, name : String) -> String {
+  let target = if name == "musl" || name == "libxcrypt" {
+    root + "/" + name
+  } else {
+    root + "/bench"
+  }
+  let args = if name == "musl" || name == "libxcrypt" { [] } else { [name] }
+  let args = if mode == "qemu" {
+    ["90s", "qemu-aarch64", "-cpu", "cortex-a57", target, ..args]
+  } else {
+    ["90s", target, ..args]
+  }
+  let result = @process.run("timeout", args, stdout=Collect, accepted_exit_code=c => {
+    c == 0
+  })
+  result.stdout_text()
+}
+
+///|
+async fn main {
+  let args = @env.args()
+  let root = args[1]
+  let mode = args[2]
+  guard mode == "native" || mode == "qemu" else {
+    fail("Expected native or qemu")
+  }
+  let runs = @string.parse_int(args[3])
+  guard runs >= 2 else { fail("At least two rounds are required") }
+  let cases = if args.length() > 4 {
+    args[4:].to_owned()
+  } else {
+    [
+      "musl", "libxcrypt", "stream", "mooncrypt", "scalar", "mooncry", "mbhash",
+      "core",
+    ]
+  }
+  let out = root + "/results"
+  @fs.mkdir(out, recursive=true)
+  let hash_args = [
+    root + "/bench",
+    ..cases
+    .filter(c => c == "musl" || c == "libxcrypt")
+    .map(c => root + "/" + c),
+  ]
+  let before = @process.run("sha256sum", hash_args, stdout=Collect, accepted_exit_code=c => {
+    c == 0
+  }).stdout_text()
+  @fs.write_text(out + "/" + mode + "-sha256.txt", before)
+  let preflight = execute(root, mode, "check")
+  for name in ["mooncrypt", "stream", "scalar", "core", "mbhash", "mooncry"] {
+    guard preflight.contains("CHECK " + name + " OK") else { fail(preflight) }
+  }
+  guard preflight.contains("MBHASH_HELPER_PRESERVES_ZERO false") else {
+    fail(preflight)
+  }
+  @fs.write_text(out + "/" + mode + "-correctness.log", preflight)
+  let first : Map[String, Array[Int32]] = Map([])
+  let warm : Map[String, Array[Int32]] = Map([])
+  for name in cases {
+    guard !first.contains(name) else { fail("Duplicate provider") }
+    first[name] = []
+    warm[name] = []
+  }
+  let mut csv = "run,implementation,repetition,microseconds\n"
+  for run in 0..<runs {
+    let order = Array::makei(cases.length(), j => {
+      let k = if run / cases.length() % 2 == 0 {
+        j
+      } else {
+        cases.length() - j - 1
+      }
+      cases[(run + k) % cases.length()]
+    })
+    for name in order {
+      let text = execute(root, mode, name)
+      let mut count = 0
+      for line in text.split("\n") {
+        if line.trim().split(" ").to_array() is ["COST", "moon", rep, us, "0"] {
+          guard @string.parse_int(rep) == count && count < 6 else { fail(text) }
+          let value = @string.parse_int(us)
+          guard value > 0 else { fail(text) }
+          if count == 0 {
+            first[name].push(value)
+          } else {
+            warm[name].push(value)
+          }
+          csv += "\{run},\{name},\{count},\{value}\n"
+          count += 1
+        } else if !line.trim().is_empty() {
+          fail(text)
+        }
+      }
+      guard count == 6 else { fail("Incomplete samples for " + name) }
+    }
+    @fs.write_text(out + "/" + mode + ".csv", csv)
+    println("\{mode} verified \{run + 1}/\{runs}: " + order.join(" "))
+  }
+  let after = @process.run("sha256sum", hash_args, stdout=Collect, accepted_exit_code=c => {
+    c == 0
+  }).stdout_text()
+  guard before == after else { fail("Measured binaries changed") }
+  let mut summary = "### SHA-512-crypt: " + mode + "\n\n"
+  summary += "5,000 rounds, 48-byte password, 16-byte salt. \{runs} fresh processes per provider, five subsequent samples per process. Times in ms, nearest-rank quantiles. Every result matched the synthetic password record.\n\n"
+  summary += "| Provider | First p50 | First p95 | Subsequent p50 | Subsequent p95 |\n|---|---:|---:|---:|---:|\n"
+  for name in cases {
+    guard first[name].length() == runs && warm[name].length() == runs * 5 else {
+      fail("Incorrect sample count")
+    }
+    summary += "| \{name} | \{quantile(first[name], 50)} | \{quantile(first[name], 95)} | \{quantile(warm[name], 50)} | \{quantile(warm[name], 95)} |\n"
+  }
+  @fs.write_text(out + "/" + mode + ".md", summary)
+  if @env.get_env_var("GITHUB_STEP_SUMMARY") is Some(path) {
+    @fs.write_text(path, summary + "\n", append=true)
+  }
+  println(summary)
+}
