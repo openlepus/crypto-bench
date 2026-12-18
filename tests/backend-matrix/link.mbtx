@@ -54,7 +54,7 @@ async fn main {
       let isa_flags = if backend == "native-ssse3" { ["-mssse3"] } else { [] }
       @fs.write_text(
         root + "/results/" + backend + "-flags.txt",
-        "clang -O2 " + isa_flags.join(" ") + "\n",
+        ("clang -O2 " + isa_flags.join(" ")).trim().to_owned() + "\n",
       )
       run(
         "clang",
