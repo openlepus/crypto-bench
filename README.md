@@ -4,6 +4,8 @@ Reproducible password-hash measurements for MoonBit on native ARM64, with QEMU u
 
 The ARM64 job uses GitHub's `ubuntu-24.04-arm` runner. Its programs execute ARM64 instructions directly on ARM hardware. The runner is a cloud virtual machine, not a router board. The comparison records the CPU, toolchain and C library versions instead of assuming a particular processor.
 
+The [18 December 2026 native ARM64 results](results/2026-12-18/README.md) include raw samples and a same-binary QEMU user comparison. The existing mooncrypt usage measured 5.479 ms natively versus 47.079 ms under QEMU user on that runner; the Core scalar experiment measured 2.566 ms natively.
+
 ## What is compared
 
 | Provider | Source |
