@@ -51,7 +51,7 @@ async fn main {
     ]
   }
   let out = root + "/results"
-  @fs.mkdir(out, recursive=true)
+  @fs.mkdir(out, recursive=true, allow_existing=true)
   let hash_args = [
     root + "/bench",
     ..cases

@@ -17,7 +17,7 @@ async fn main {
   let sdk = @env.get_env_var("MOON_HOME").unwrap()
   let source = "tests/crypt"
   let module_dir = root + "/module"
-  @fs.mkdir(root, recursive=true)
+  @fs.mkdir(root, recursive=true, allow_existing=true)
   command("mkdir", [module_dir])
   let module_text =
     #|name = "openlepus/cryptbench"
