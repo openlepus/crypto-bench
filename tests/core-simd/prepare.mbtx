@@ -1,0 +1,152 @@
+----
+import {
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/env",
+}
+----
+
+///|
+async fn main {
+  let root = @env.args()[1]
+  let sdk = @env.get_env_var("MOON_HOME").unwrap()
+  let dir = root + "/module"
+  @fs.mkdir(root, recursive=true, allow_existing=true)
+  @process.run("mkdir", [dir], accepted_exit_code=c => c == 0) |> ignore
+  @fs.write_text(
+    dir + "/moon.mod",
+    "name = \"openlepus/core_repro\"\nversion = \"0.1.0\"\npreferred_target = \"llvm\"\nsupported_targets = \"llvm\"\n",
+  )
+  let object_only = @env.get_env_var("CRYPT_EMIT_OBJECT") == Some("1")
+  let package_text =
+    #|import {
+    #|  "moonbitlang/core/buffer",
+    #|  "moonbitlang/core/env",
+    #|  "moonbitlang/core/crypto/sha512" @core,
+    #|  "openlepus/core_repro/copy",
+    #|  "openlepus/core_repro/align",
+    #|  "openlepus/core_repro/bswap",
+    #|  "openlepus/core_repro/both",
+    #|  "openlepus/core_repro/scalar",
+    #|  "openlepus/core_repro/shuffle",
+    #|}
+    #|pkgtype(kind: "executable")
+    #|options("native-stub": [ "probe.c" ])
+  @fs.write_text(
+    dir + "/moon.pkg",
+    if object_only {
+      package_text.replace(old="executable", new="foreign_library")
+    } else {
+      package_text
+    },
+  )
+  let main_source = @fs.read_text("tests/core-simd/main.mbt")
+  @fs.write_text(
+    dir + "/main.mbt",
+    if object_only {
+      main_source.replace(
+        old="fn main {",
+        new="#export_name(\"crypt_bench\")\npub fn crypt_bench() -> Unit {",
+      )
+    } else {
+      main_source
+    },
+  )
+  @fs.write_text(dir + "/crypt.mbt", @fs.read_text("tests/crypt/crypt.mbt"))
+  @fs.write_text(dir + "/probe.c", @fs.read_text("tests/core-simd/probe.c"))
+  @fs.mkdir(dir + "/shuffle")
+  @fs.write_text(
+    dir + "/shuffle/align.mbt",
+    @fs.read_text("repro/shuffle/align.mbt"),
+  )
+  @fs.write_text(
+    dir + "/shuffle/moon.pkg",
+    @fs.read_text("repro/shuffle/moon.pkg"),
+  )
+  let scalar = @fs.read_text(sdk + "/lib/core/crypto/sha512/sha512.mbt")
+  let simd = @fs.read_text(sdk + "/lib/core/crypto/sha512/sha512_simd.mbt")
+  let old_align =
+    #|fn align64x2(a : V128, b : V128) -> V128 {
+    #|  @simd.i8x16_shuffle(
+    #|    a, b, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+    #|  )
+    #|}
+  let new_align =
+    #|fn align64x2(a : V128, b : V128) -> V128 {
+    #|  @simd.i64x2_const(@simd.i64x2_extract_lane(a, 1), @simd.i64x2_extract_lane(b, 0))
+    #|}
+  let old_bswap =
+    #|fn bswap64x2(v : V128) -> V128 {
+    #|  @simd.i8x16_shuffle(
+    #|    v, v, 7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12, 11, 10, 9, 8,
+    #|  )
+    #|}
+  let new_bswap =
+    #|fn bswap64x2(v : V128) -> V128 {
+    #|  @simd.i64x2_const(swap64(@simd.i64x2_extract_lane(v, 0)), swap64(@simd.i64x2_extract_lane(v, 1)))
+    #|}
+  let swap =
+    #|///|
+    #|#inline
+    #|fn swap64(x : UInt64) -> UInt64 {
+    #|  let x = ((x & 0x00ff00ff00ff00ffUL) << 8) | ((x >> 8) & 0x00ff00ff00ff00ffUL)
+    #|  let x = ((x & 0x0000ffff0000ffffUL) << 16) | ((x >> 16) & 0x0000ffff0000ffffUL)
+    #|  (x << 32) | (x >> 32)
+    #|}
+  guard simd.contains(old_align) && simd.contains(old_bswap) else {
+    fail("Pinned Core helpers changed")
+  }
+  for name in ["copy", "align", "bswap", "both", "scalar"] {
+    @fs.mkdir(dir + "/" + name)
+    let package_text = if name == "scalar" {
+      ""
+    } else {
+      "import { \"moonbitlang/core/simd\" }\nwarnings = \"-alert_experimental\"\noptions(\"allow-experimental-packages\": [\"moonbitlang/core/simd\"])\n"
+    }
+    @fs.write_text(dir + "/" + name + "/moon.pkg", package_text)
+    let source = if name == "scalar" {
+      scalar
+      .split("#cfg(not(any(target=\"native\", target=\"wasm\")))\n")
+      .map(s => s.to_owned())
+      .to_array()
+      .join("")
+    } else {
+      scalar
+    }
+    @fs.write_text(dir + "/" + name + "/sha512.mbt", source)
+    if name != "scalar" {
+      let patched = if name == "align" || name == "both" {
+        simd.replace(old=old_align, new=new_align)
+      } else {
+        simd
+      }
+      let patched = if name == "bswap" || name == "both" {
+        patched.replace(old=old_bswap, new=new_bswap) + "\n" + swap
+      } else {
+        patched
+      }
+      @fs.write_text(dir + "/" + name + "/sha512_simd.mbt", patched)
+    }
+  }
+  let compiler_env = match @env.get_env_var("CRYPT_MOONC") {
+    Some(path) => Map([("MOONC_OVERRIDE", path)])
+    None => Map([])
+  }
+  @process.run(
+    "moon",
+    ["-C", dir, "build", "--release", "--target-dir", root + "/build"],
+    extra_env=compiler_env,
+    accepted_exit_code=c => c == 0,
+  )
+  |> ignore
+  let extension = if object_only { "o" } else { "exe" }
+  @process.run(
+    "cp",
+    [
+      root + "/build/llvm/release/build/core_repro." + extension,
+      root + "/core_repro." + extension,
+    ],
+    accepted_exit_code=c => c == 0,
+  )
+  |> ignore
+}
