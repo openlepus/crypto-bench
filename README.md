@@ -10,6 +10,8 @@ The follow-up [Core SIMD investigation](results/2026-12-18-core-simd/README.md) 
 
 The [generic Core fallback fix](results/2026-12-18-core-shuffle-fix/README.md) replaces the shuffle's captured callback with direct packing of its selected bytes. An applicable [Core patch and regression tests](patches/README.md) and native ARM64 controls validate the change without editing SHA-512 or the installed SDK.
 
+The [architecture/backend/ISA matrix](results/2026-12-18-backend-matrix/README.md) isolates the affected paths: the pinned LLVM builds on x86-64 and ARM64, plus baseline x86-64 C, retain one closure per shuffle. ARM64 C uses NEON; x86-64 C with SSSE3 enabled also avoids the fallback. This behavior depends on the selected implementation path, rather than ARM64 or LLVM alone.
+
 ## What is compared
 
 | Provider | Source |

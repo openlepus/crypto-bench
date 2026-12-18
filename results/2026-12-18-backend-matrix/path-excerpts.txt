@@ -1,0 +1,32 @@
+Pinned SDK 1.0.0-rc2+5c9cb3262-nightly, include/moonbit_simd.h
+SHA-256: 4995faa31ac633768430bad1b7ea28699ab601e216fb357739a092cbea455022
+Source excerpts retain the SDK's Apache-2.0 licensing.
+
+Generated C chooses the fallback when the SDK header has no native definition:
+#ifndef Moonbit_simd_i8x16_shuffle
+#define Moonbit_simd_i8x16_shuffle _M0FPC14simd14i8x16__shuffle
+#endif
+
+SDK native implementation guards:
+AArch64: #if defined(MOONBIT_V128_NEON) && defined(__aarch64__)
+x86 shuffle: #ifdef __SSSE3__
+
+ARM64 C measured shuffle loop (normal binary):
+2154c8: mov   v1.16b, v2.16b
+2154cc: subs  w8, w8, #0x1
+2154d0: tbl   v0.16b, { v0.16b, v1.16b }, v3.16b
+2154d4: add   v2.2d, v2.2d, v0.2d
+2154d8: b.ne  0x2154c8
+
+x86-64 C default-ISA measured shuffle loop (normal binary):
+20ab9a: movl  $0x70, %edi
+20ab9f: callq malloc@plt
+20aba4: movq  $0x20, (%rax)
+... stores the captured callback environment ...
+20ac02: callq moonbit_drop_object
+... lane selection/addition and loop back edge ...
+
+x86-64 C + SSSE3 measured shuffle recurrence (normal binary):
+20aa54: palignr $0x8, %xmm1, %xmm2
+... vector addition, register updates and unrolled iterations ...
+No allocation call in the measured recurrence.
