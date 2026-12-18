@@ -1,0 +1,82 @@
+name: Core shuffle architecture and backend matrix
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/backend-matrix.yml
+      - tests/backend-matrix/**
+      - repro/shuffle/align.mbt
+      - tools/compiler.mbtx
+      - .github/actions/setup-moonbit/**
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/setup-moonbit
+      - name: Generate both LLVM objects and the shared C source
+        run: |
+          moon run tools/compiler.mbtx --target llvm -- install "$RUNNER_TEMP/matrix-moonc"
+          CRYPT_LLVM_TARGET=x86_64-unknown-linux-gnu CRYPT_MOONC="$RUNNER_TEMP/matrix-moonc" moon run tests/backend-matrix/prepare.mbtx -- "$RUNNER_TEMP/x86"
+          CRYPT_LLVM_TARGET=aarch64-unknown-linux-gnu CRYPT_MOONC="$RUNNER_TEMP/matrix-moonc" moon run tests/backend-matrix/prepare.mbtx -- "$RUNNER_TEMP/arm"
+          mkdir "$RUNNER_TEMP/objects"
+          cp "$RUNNER_TEMP/x86/core_repro.c" "$RUNNER_TEMP/objects/core_repro.c"
+          cp "$RUNNER_TEMP/x86/core_repro.o" "$RUNNER_TEMP/objects/x86_64.o"
+          cp "$RUNNER_TEMP/arm/core_repro.o" "$RUNNER_TEMP/objects/aarch64.o"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: backend-matrix-inputs
+          path: ${{ runner.temp }}/objects/
+          retention-days: 14
+  measure:
+    needs: compile
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Install native C and inspection tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-18 lld-18 llvm-18
+          echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
+      - uses: ./.github/actions/setup-moonbit
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: backend-matrix-inputs
+          path: ${{ runner.temp }}/matrix
+      - name: Link both backends on the same host
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          test "$(uname -m)" = "$EXPECTED_ARCH"
+          cp "$RUNNER_TEMP/matrix/$EXPECTED_ARCH.o" "$RUNNER_TEMP/matrix/core_repro.o"
+          moon run tests/backend-matrix/link.mbtx -- "$RUNNER_TEMP/matrix"
+          mkdir "$RUNNER_TEMP/matrix/results"
+          lscpu > "$RUNNER_TEMP/matrix/results/cpu.txt"
+          clang --version > "$RUNNER_TEMP/matrix/results/clang.txt"
+          moon version --all > "$RUNNER_TEMP/matrix/results/moon.txt"
+          sha256sum "$RUNNER_TEMP/matrix/core_repro.c" "$RUNNER_TEMP/matrix/core_repro.o" > "$RUNNER_TEMP/matrix/results/inputs.sha256"
+          llvm-objdump -d --no-show-raw-insn "$RUNNER_TEMP/matrix/native/bench" > "$RUNNER_TEMP/matrix/results/native.asm"
+          llvm-objdump -d --no-show-raw-insn "$RUNNER_TEMP/matrix/llvm/bench" > "$RUNNER_TEMP/matrix/results/llvm.asm"
+      - name: Measure time and malloc requests separately
+        run: moon run tests/backend-matrix/measure.mbtx -- "$RUNNER_TEMP/matrix" 12
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: backend-matrix-${{ matrix.arch }}
+          path: ${{ runner.temp }}/matrix/results/
+          retention-days: 14

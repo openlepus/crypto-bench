@@ -1,0 +1,114 @@
+----
+import {
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/env",
+  "moonbitlang/core/string",
+}
+----
+
+///|
+fn quantile(values : Array[Int32], p : Int32) -> Int32 {
+  values.sort()
+  values[(values.length() * p + 99) / 100 - 1]
+}
+
+///|
+async fn main {
+  let root = @env.args()[1]
+  let rounds = @string.parse_int(@env.args()[2])
+  guard rounds > 0 else { fail("Expected positive rounds") }
+  let cases = [
+    ("llvm", "shuffle"),
+    ("native", "shuffle"),
+    ("llvm", "lanes"),
+    ("native", "lanes"),
+  ]
+  let out = root + "/results"
+  @fs.mkdir(out, recursive=true, allow_existing=true)
+  let files = [
+    root + "/llvm/bench",
+    root + "/native/bench",
+    root + "/llvm/bench-count",
+    root + "/native/bench-count",
+  ]
+  let hashes = @process.run("sha256sum", files, stdout=Collect, accepted_exit_code=c => {
+    c == 0
+  }).stdout_text()
+  @fs.write_text(out + "/binaries.sha256", hashes)
+  let times : Map[String, Array[Int32]] = Map([])
+  let counts : Map[String, (String, String)] = Map([])
+  let mut csv = "kind,run,backend,mode,sample,microseconds,malloc_calls,malloc_requested_bytes,iterations\n"
+  for kind in ["timing", "allocations"] {
+    let runs = if kind == "timing" { rounds } else { 1 }
+    for run in 0..<runs {
+      for position in 0..<cases.length() {
+        let (backend, mode) = cases[(run + position) % cases.length()]
+        let key = backend + "/" + mode
+        let binary = root +
+          "/" +
+          backend +
+          (if kind == "timing" { "/bench" } else { "/bench-count" })
+        let output = @process.run(
+          "timeout",
+          ["90s", binary, mode, "1000000", "1"],
+          stdout=Collect,
+          accepted_exit_code=c => c == 0,
+        ).stdout_text()
+        let mut seen = 0
+        for line in output.split("\n") {
+          if line.trim().is_empty() {
+            continue
+          }
+          guard line.split(" ").to_array()
+            is ["OBS", actual, sample, us, count, bytes, "1000000"] &&
+            actual == mode else {
+            fail(output)
+          }
+          guard @string.parse_int(sample) == seen && seen < 6 else {
+            fail(output)
+          }
+          seen += 1
+          if kind == "timing" {
+            guard count == "0" && bytes == "0" else {
+              fail("Instrumented timing binary")
+            }
+            if !times.contains(key) {
+              times[key] = []
+            }
+            times[key].push(@string.parse_int(us))
+          } else {
+            let pair = (count.to_owned(), bytes.to_owned())
+            if counts.get(key) is Some(previous) {
+              guard previous == pair else { fail("Allocation count changed") }
+            } else {
+              counts[key] = pair
+            }
+          }
+          csv += "\{kind},\{run},\{backend},\{mode},\{sample},\{us},\{count},\{bytes},1000000\n"
+        }
+        guard seen == 6 else { fail(output) }
+      }
+      @fs.write_text(out + "/samples.csv", csv)
+      println("Verified \{kind} \{run + 1}/\{runs}")
+    }
+  }
+  let after = @process.run("sha256sum", files, stdout=Collect, accepted_exit_code=c => {
+    c == 0
+  }).stdout_text()
+  guard hashes == after else { fail("Measured binaries changed") }
+  let mut summary = "| Backend/mode | p50 ms / million iterations | p95 ms | malloc calls | malloc requested bytes |\n|---|---:|---:|---:|---:|\n"
+  for (backend, mode) in cases {
+    let key = backend + "/" + mode
+    guard times[key].length() == rounds * 6 else {
+      fail("Missing timing samples")
+    }
+    let (calls, bytes) = counts[key]
+    summary += "| \{key} | \{quantile(times[key], 50).to_double() / 1000.0} | \{quantile(times[key], 95).to_double() / 1000.0} | \{calls} | \{bytes} |\n"
+  }
+  @fs.write_text(out + "/summary.md", summary)
+  if @env.get_env_var("GITHUB_STEP_SUMMARY") is Some(path) {
+    @fs.write_text(path, summary, append=true)
+  }
+  println(summary)
+}

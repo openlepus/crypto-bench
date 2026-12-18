@@ -1,0 +1,77 @@
+----
+import {
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/env",
+}
+----
+
+///|
+async fn main {
+  let root = @env.args()[1]
+  let dir = root + "/module"
+  @fs.mkdir(dir, recursive=true)
+  @fs.mkdir(dir + "/shuffle")
+  @fs.write_text(
+    dir + "/moon.mod",
+    "name = \"openlepus/core_repro\"\npreferred_target = \"llvm\"\nsupported_targets = [\"native\", \"llvm\"]\n",
+  )
+  @fs.write_text(
+    dir + "/moon.pkg",
+    (
+      #|import {
+      #|  "moonbitlang/core/env",
+      #|  "moonbitlang/core/string",
+      #|  "openlepus/core_repro/shuffle",
+      #|}
+      #|pkgtype(kind: "foreign_library")
+    ),
+  )
+  @fs.write_text(
+    dir + "/main.mbt",
+    @fs.read_text("tests/backend-matrix/main.mbt"),
+  )
+  @fs.write_text(
+    dir + "/shuffle/align.mbt",
+    @fs.read_text("repro/shuffle/align.mbt"),
+  )
+  @fs.write_text(
+    dir + "/shuffle/moon.pkg",
+    @fs.read_text("repro/shuffle/moon.pkg"),
+  )
+  let compiler = @env.get_env_var("CRYPT_MOONC").unwrap()
+  for backend in ["llvm", "native"] {
+    @process.run(
+      "moon",
+      [
+        "-C",
+        dir,
+        "build",
+        "--release",
+        "--target",
+        backend,
+        "--target-dir",
+        root + "/build",
+      ],
+      extra_env=if backend == "llvm" {
+        Map([("MOONC_OVERRIDE", compiler)])
+      } else {
+        Map([])
+      },
+      accepted_exit_code=c => c == 0,
+    )
+    |> ignore
+  }
+  @process.run(
+    "cp",
+    [root + "/build/llvm/release/build/core_repro.o", root + "/core_repro.o"],
+    accepted_exit_code=c => c == 0,
+  )
+  |> ignore
+  @process.run(
+    "cp",
+    [root + "/build/native/release/build/core_repro.c", root + "/core_repro.c"],
+    accepted_exit_code=c => c == 0,
+  )
+  |> ignore
+}
