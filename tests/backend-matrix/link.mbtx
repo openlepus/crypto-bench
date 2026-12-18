@@ -29,7 +29,18 @@ async fn main {
     ])
     objects.push(output)
   }
-  for backend in ["llvm", "native"] {
+  let arch = @process.run("uname", ["-m"], stdout=Collect, accepted_exit_code=c => {
+      c == 0
+    })
+    .stdout_text()
+    .trim()
+    .to_owned()
+  let backends = ["llvm", "native"]
+  if arch == "x86_64" {
+    backends.push("native-ssse3")
+  }
+  @fs.mkdir(root + "/results", allow_existing=true)
+  for backend in backends {
     let dir = root + "/" + backend
     @fs.mkdir(dir)
     if backend == "llvm" {
@@ -40,15 +51,24 @@ async fn main {
         dir + "/main.o",
       ])
     } else {
-      run("clang", [
-        "-O2",
-        "-I",
-        sdk + "/include",
-        "-c",
-        root + "/core_repro.c",
-        "-o",
-        dir + "/main.o",
-      ])
+      let isa_flags = if backend == "native-ssse3" { ["-mssse3"] } else { [] }
+      @fs.write_text(
+        root + "/results/" + backend + "-flags.txt",
+        "clang -O2 " + isa_flags.join(" ") + "\n",
+      )
+      run(
+        "clang",
+        [
+          "-O2",
+          ..isa_flags,
+          "-I",
+          sdk + "/include",
+          "-c",
+          root + "/core_repro.c",
+          "-o",
+          dir + "/main.o",
+        ],
+      )
     }
     for count in [false, true] {
       let flags = if count {
@@ -56,7 +76,7 @@ async fn main {
       } else {
         []
       }
-      let entry_flags = if backend == "native" { ["-DMATRIX_C"] } else { [] }
+      let entry_flags = if backend != "llvm" { ["-DMATRIX_C"] } else { [] }
       let suffix = if count { "/bench-count" } else { "/bench" }
       run(
         "clang",

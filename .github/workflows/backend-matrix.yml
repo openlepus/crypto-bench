@@ -65,13 +65,16 @@ jobs:
           test "$(uname -m)" = "$EXPECTED_ARCH"
           cp "$RUNNER_TEMP/matrix/$EXPECTED_ARCH.o" "$RUNNER_TEMP/matrix/core_repro.o"
           moon run tests/backend-matrix/link.mbtx -- "$RUNNER_TEMP/matrix"
-          mkdir "$RUNNER_TEMP/matrix/results"
+          mkdir -p "$RUNNER_TEMP/matrix/results"
           lscpu > "$RUNNER_TEMP/matrix/results/cpu.txt"
           clang --version > "$RUNNER_TEMP/matrix/results/clang.txt"
           moon version --all > "$RUNNER_TEMP/matrix/results/moon.txt"
-          sha256sum "$RUNNER_TEMP/matrix/core_repro.c" "$RUNNER_TEMP/matrix/core_repro.o" > "$RUNNER_TEMP/matrix/results/inputs.sha256"
+          sha256sum "$RUNNER_TEMP/matrix/core_repro.c" "$RUNNER_TEMP/matrix/core_repro.o" "$MOON_HOME/include/moonbit_simd.h" > "$RUNNER_TEMP/matrix/results/inputs.sha256"
           llvm-objdump -d --no-show-raw-insn "$RUNNER_TEMP/matrix/native/bench" > "$RUNNER_TEMP/matrix/results/native.asm"
           llvm-objdump -d --no-show-raw-insn "$RUNNER_TEMP/matrix/llvm/bench" > "$RUNNER_TEMP/matrix/results/llvm.asm"
+      - name: Inspect the explicit SSSE3 control
+        if: matrix.arch == 'x86_64'
+        run: llvm-objdump -d --no-show-raw-insn "$RUNNER_TEMP/matrix/native-ssse3/bench" > "$RUNNER_TEMP/matrix/results/native-ssse3.asm"
       - name: Measure time and malloc requests separately
         run: moon run tests/backend-matrix/measure.mbtx -- "$RUNNER_TEMP/matrix" 12
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

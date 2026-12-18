@@ -32,6 +32,19 @@ async fn main {
     root + "/llvm/bench-count",
     root + "/native/bench-count",
   ]
+  let arch = @process.run("uname", ["-m"], stdout=Collect, accepted_exit_code=c => {
+      c == 0
+    })
+    .stdout_text()
+    .trim()
+    .to_owned()
+  if arch == "x86_64" {
+    cases.append([("native-ssse3", "shuffle"), ("native-ssse3", "lanes")])
+    files.append([
+      root + "/native-ssse3/bench",
+      root + "/native-ssse3/bench-count",
+    ])
+  }
   let hashes = @process.run("sha256sum", files, stdout=Collect, accepted_exit_code=c => {
     c == 0
   }).stdout_text()
