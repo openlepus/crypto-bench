@@ -1,11 +1,22 @@
 diff --git a/simd/shuffle_fallback_test.mbt b/simd/shuffle_fallback_test.mbt
 new file mode 100644
-index 0000000..0df84d9
+index 000000000..7f2cd8016
 --- /dev/null
 +++ b/simd/shuffle_fallback_test.mbt
-@@ -0,0 +1,56 @@
+@@ -0,0 +1,67 @@
 +// Copyright 2026 International Digital Economy Academy
-+// SPDX-License-Identifier: Apache-2.0
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
 +
 +///|
 +test "shuffle preserves every source byte in every output lane" {
@@ -61,7 +72,7 @@ index 0000000..0df84d9
 +  assert_eq(@simd.i64x2_extract_lane(swapped, 1), 0x08090a0b0c0d0e0fUL)
 +}
 diff --git a/simd/simd_memory.mbt b/simd/simd_memory.mbt
-index 47d26fd..ab9ac1a 100644
+index 47d26fd9c..ab9ac1a46 100644
 --- a/simd/simd_memory.mbt
 +++ b/simd/simd_memory.mbt
 @@ -144,26 +144,24 @@ pub fn i8x16_shuffle(

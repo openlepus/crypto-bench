@@ -3,9 +3,11 @@ extern "C" fn tick() -> Int64 = "sample_usec"
 
 ///|
 fn words_to_bytes(words : FixedArray[UInt64]) -> Bytes {
-  Bytes::from_array(Array::makei(64, i => {
-    ((words[i / 8] >> ((7 - i % 8) * 8)) & 255UL).to_byte()
-  }))
+  Bytes::from_array(
+    Array::makei(64, i => {
+      ((words[i / 8] >> ((7 - i % 8) * 8)) & 255UL).to_byte()
+    }),
+  )
 }
 
 ///|
@@ -13,6 +15,7 @@ fn hash(mode : String, data : Bytes) -> Bytes {
   match mode {
     "mooncrypt" => @sha2.hash(data[:], kind=Sha512)
     "core" => @core.sum512(data[:])
+    "patched" => @patched.sum512(data[:])
     "scalar" => @scalar.sum512(data[:])
     "mooncry" => @cry.sha512(data)
     "mbhash" => {
@@ -29,8 +32,13 @@ fn hash(mode : String, data : Bytes) -> Bytes {
 fn validate(mode : String) -> Unit {
   let actual_mode = if mode == "stream" { "mooncrypt" } else { mode }
   let known = "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"
-  guard @hex.encode(hash(actual_mode, b"abc")) == known else { abort("SHA-512 abc mismatch") }
-  for n in [0, 1, 2, 63, 64, 110, 111, 112, 113, 127, 128, 129, 255, 256, 257, 4096] {
+  guard @hex.encode(hash(actual_mode, b"abc")) == known else {
+    abort("SHA-512 abc mismatch")
+  }
+  for
+    n in [
+      0, 1, 2, 63, 64, 110, 111, 112, 113, 127, 128, 129, 255, 256, 257, 4096,
+    ] {
     let data = Bytes::from_array(Array::makei(n, i => (i % 256).to_byte()))
     guard hash(actual_mode, data) == @sha2.hash(data[:], kind=Sha512) else {
       abort("Binary boundary mismatch: \{mode} \{n}")
@@ -50,12 +58,17 @@ fn main {
   let args = @env.args()
   let mode = args[1]
   if mode == "check" {
-    for name in ["mooncrypt", "stream", "scalar", "core", "mbhash", "mooncry"] {
+    for
+      name in [
+        "mooncrypt", "stream", "scalar", "core", "patched", "mbhash", "mooncry",
+      ] {
       validate(name)
       println("CHECK \{name} OK")
     }
     let bad = words_to_bytes(@mbhash.Sha512::digest_bytes(b"a\x00b"))
-    println("MBHASH_HELPER_PRESERVES_ZERO \{bad == @sha2.hash(b"a\x00b", kind=Sha512)}")
+    println(
+      "MBHASH_HELPER_PRESERVES_ZERO \{bad == @sha2.hash(b"a\x00b", kind=Sha512)}",
+    )
     return
   }
   let password = b"0123456789abcdef0123456789abcdef0123456789abcdef"

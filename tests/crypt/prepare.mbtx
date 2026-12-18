@@ -34,6 +34,7 @@ async fn main {
     #|  "moonbitlang/core/crypto/sha512" @core,
     #|  "moonbitstack/mooncrypt/hash/sha2",
     #|  "openlepus/cryptbench/scalar",
+    #|  "openlepus/cryptbench/patched",
     #|  "openlepus/cryptbench/mbhash",
     #|  "openlepus/cryptbench/cry",
     #|}
@@ -122,6 +123,31 @@ async fn main {
     .join("")
   @fs.write_text(module_dir + "/scalar/sha512.mbt", scalar)
   @fs.write_text(module_dir + "/scalar/moon.pkg", "")
+  // Keep the common password loop and SHA-512 sources unchanged. Only the
+  // private SIMD package receives the exact generic fallback patch.
+  command("cp", ["-R", sdk + "/lib/core/simd", module_dir + "/simd"])
+  @fs.write_text(
+    module_dir + "/simd/moon.pkg",
+    "\nwarnings = \"-alert_experimental\"\n",
+    append=true,
+  )
+  command("git", [
+    "apply",
+    "--unsafe-paths",
+    "--directory=" + module_dir,
+    "patches/core-i8x16-shuffle.patch",
+  ])
+  @fs.mkdir(module_dir + "/patched")
+  for name in ["sha512.mbt", "sha512_simd.mbt"] {
+    @fs.write_text(
+      module_dir + "/patched/" + name,
+      @fs.read_text(sdk + "/lib/core/crypto/sha512/" + name),
+    )
+  }
+  @fs.write_text(
+    module_dir + "/patched/moon.pkg",
+    "import { \"openlepus/cryptbench/simd\" }\nwarnings = \"-alert_experimental\"\noptions(\"allow-experimental-packages\": [\"openlepus/cryptbench/simd\"])\n",
+  )
   let compiler_env = match @env.get_env_var("CRYPT_MOONC") {
     Some(path) => Map([("MOONC_OVERRIDE", path)])
     None => Map([])

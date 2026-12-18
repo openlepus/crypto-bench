@@ -47,7 +47,7 @@ async fn main {
   } else {
     [
       "musl", "libxcrypt", "stream", "mooncrypt", "scalar", "mooncry", "mbhash",
-      "core",
+      "core", "patched",
     ]
   }
   let out = root + "/results"
@@ -63,7 +63,10 @@ async fn main {
   }).stdout_text()
   @fs.write_text(out + "/" + mode + "-sha256.txt", before)
   let preflight = execute(root, mode, "check")
-  for name in ["mooncrypt", "stream", "scalar", "core", "mbhash", "mooncry"] {
+  for
+    name in [
+      "mooncrypt", "stream", "scalar", "core", "patched", "mbhash", "mooncry",
+    ] {
     guard preflight.contains("CHECK " + name + " OK") else { fail(preflight) }
   }
   guard preflight.contains("MBHASH_HELPER_PRESERVES_ZERO false") else {

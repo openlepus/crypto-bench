@@ -8,6 +8,7 @@ on:
       - tests/crypt/**
       - tools/compiler.mbtx
       - .github/actions/setup-moonbit/**
+      - patches/core-i8x16-shuffle.patch
 
 permissions:
   contents: read
@@ -65,9 +66,9 @@ jobs:
           } > "$RUNNER_TEMP/crypt/results/environment.txt"
           cat "$RUNNER_TEMP/crypt/results/environment.txt"
       - name: Measure direct ARM64 execution
-        run: moon run tests/crypt/measure.mbtx -- "$RUNNER_TEMP/crypt" native 16
+        run: moon run tests/crypt/measure.mbtx -- "$RUNNER_TEMP/crypt" native 18
       - name: Measure identical binaries under QEMU user
-        run: moon run tests/crypt/measure.mbtx -- "$RUNNER_TEMP/crypt" qemu 16
+        run: moon run tests/crypt/measure.mbtx -- "$RUNNER_TEMP/crypt" qemu 18
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
