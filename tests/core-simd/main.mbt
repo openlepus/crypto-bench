@@ -19,6 +19,8 @@ fn hash(mode : String, data : Bytes) -> Bytes {
     "bswap" => @bswap.sum512(data[:])
     "both" => @both.sum512(data[:])
     "scalar" => @scalar.sum512(data[:])
+    "patched" => @patched.sum512(data[:])
+    "unpatched" => @unpatched.sum512(data[:])
     _ => abort("Unknown mode")
   }
 }
@@ -39,13 +41,20 @@ fn check(mode : String) -> Unit {
 ///|
 fn main {
   let mode = @env.args()[1]
-  if mode == "shuffle" || mode == "lanes" {
+  if mode == "shuffle" ||
+    mode == "lanes" ||
+    mode == "shuffle_fixed" ||
+    mode == "shuffle_copy" {
     let expected = @shuffle.lanes(1000000, 1UL)
     for sample in 0..<6 {
       reset()
       let start = tick()
       let result = if mode == "shuffle" {
         @shuffle.shuffled(1000000, 1UL)
+      } else if mode == "shuffle_fixed" {
+        @shuffle_fixed.shuffled(1000000, 1UL)
+      } else if mode == "shuffle_copy" {
+        @shuffle_copy.shuffled(1000000, 1UL)
       } else {
         @shuffle.lanes(1000000, 1UL)
       }

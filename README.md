@@ -8,6 +8,8 @@ The [18 December 2026 native ARM64 results](results/2026-12-18/README.md) includ
 
 The follow-up [Core SIMD investigation](results/2026-12-18-core-simd/README.md) reduces its slowdown to a [28-line public byte-shuffle reproduction](repro/shuffle/README.md). On native Neoverse-N2, replacing just two shuffle helpers reduced SHA-512-crypt from 27.097 to 2.878 ms and removed 723,816 regular allocations per calculation.
 
+The [generic Core fallback fix](results/2026-12-18-core-shuffle-fix/README.md) replaces the shuffle's captured callback with direct packing of its selected bytes. An applicable [Core patch and regression tests](patches/README.md) and native ARM64 controls validate the change without editing SHA-512 or the installed SDK.
+
 ## What is compared
 
 | Provider | Source |
